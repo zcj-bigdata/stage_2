@@ -10,7 +10,12 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Small HTTP client used by the Control Module to call the internal APIs.
@@ -48,6 +53,9 @@ public class ServiceClient {
         }
     }
 
+    /** Used only if a request was built without a timeout. */
+    static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(60);
+
     private final HttpClient client;
 
     public ServiceClient() {
@@ -71,8 +79,34 @@ public class ServiceClient {
                 .build());
     }
 
+    /**
+     * Sends the request and waits for the complete answer, body included, for at most the
+     * request timeout. On Java 17, {@link HttpRequest.Builder#timeout} only bounds the wait
+     * for the status line and headers: a service that sends its headers and then stalls
+     * in the body would block the caller forever. The deadline is therefore enforced on
+     * the future that completes when the whole body has been read; when it expires the
+     * exchange is cancelled and an {@link HttpTimeoutException} is thrown, as before.
+     */
     private Reply send(HttpRequest request) throws IOException, InterruptedException {
-        HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        Duration timeout = request.timeout().orElse(DEFAULT_TIMEOUT);
+        CompletableFuture<HttpResponse<String>> future =
+                client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> response;
+        try {
+            response = future.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
+        } catch (TimeoutException e) {
+            future.cancel(true);
+            throw new HttpTimeoutException("No complete response from " + request.uri() + " within " + timeout);
+        } catch (InterruptedException e) {
+            future.cancel(true);
+            throw e;
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            if (cause instanceof IOException io) {
+                throw io;
+            }
+            throw new IOException("Request to " + request.uri() + " failed", cause);
+        }
         return new Reply(response.statusCode(), parse(response.body()));
     }
 

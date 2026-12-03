@@ -14,10 +14,16 @@ public final class GutenbergBook {
     private static final String START_MARKER = "*** START OF THE PROJECT GUTENBERG EBOOK";
     private static final String END_MARKER = "*** END OF THE PROJECT GUTENBERG EBOOK";
 
-    private static final Pattern TITLE = Pattern.compile("^Title:\\s*(.+)$", Pattern.MULTILINE);
-    private static final Pattern AUTHOR = Pattern.compile("^Author:\\s*(.+)$", Pattern.MULTILINE);
-    private static final Pattern LANGUAGE = Pattern.compile("^Language:\\s*(.+)$", Pattern.MULTILINE);
-    private static final Pattern RELEASE_DATE = Pattern.compile("^Release [Dd]ate:\\s*(.+)$", Pattern.MULTILINE);
+    /*
+     * The value must be on the same line as its label. "\\s*" also matches '\n', so with an
+     * empty field ("Author:\n") it used to take the next line as the value
+     * ("Release date: ..." as the author). "[ \\t]*" stays on the label's line, and an
+     * empty field gives null.
+     */
+    private static final Pattern TITLE = field("Title");
+    private static final Pattern AUTHOR = field("Author");
+    private static final Pattern LANGUAGE = field("Language");
+    private static final Pattern RELEASE_DATE = field("Release [Dd]ate");
     private static final Pattern YEAR = Pattern.compile("\\b(1[0-9]{3}|20[0-9]{2})\\b");
 
     /** Gutenberg language names mapped to ISO 639-1 codes. */
@@ -81,8 +87,17 @@ public final class GutenbergBook {
         return LANGUAGE_CODES.getOrDefault(first, first);
     }
 
+    private static Pattern field(String label) {
+        return Pattern.compile("^" + label + ":[ \\t]*([^\\r\\n]*)$", Pattern.MULTILINE);
+    }
+
+    /** Value of the first occurrence of the field, or null if it is missing or empty. */
     private static String find(Pattern pattern, String text) {
         Matcher m = pattern.matcher(text);
-        return m.find() ? m.group(1).trim() : null;
+        if (!m.find()) {
+            return null;
+        }
+        String value = m.group(1).trim();
+        return value.isEmpty() ? null : value;
     }
 }

@@ -134,11 +134,12 @@ class IngestionServiceTest {
         Datalake datalake = newDatalake();
         Files.createDirectories(datalake.root());
         Path registry = datalake.root().resolve(IngestionService.REGISTRY_FILE);
-        Files.writeString(registry, "13");   // "1342\n" cut by a crash
+        Files.writeString(registry, "11\n13");   // "1342\n" cut by a crash after "13"
 
         new IngestionService(datalake, new SampleDataSource(SAMPLE_DATA)).ingest(84);
 
-        assertEquals(List.of("13", "84"), Files.readAllLines(registry));
+        // The unterminated "13" is discarded, not replayed as a record of book 13
+        assertEquals(List.of("11", "84"), Files.readAllLines(registry));
     }
 
     @Test

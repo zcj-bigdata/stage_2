@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class CommonTest {
@@ -43,6 +44,46 @@ class CommonTest {
         assertEquals(1998, meta.year());
         // Same tokens as in Stage 1: darcy appears 432 times in the body
         assertEquals(432, Tokenizer.tokenize(parts.body()).stream().filter("darcy"::equals).count());
+    }
+
+    @Test
+    void emptyMetadataFieldDoesNotConsumeTheNextLine() {
+        String header = String.join("\n",
+                "Title: Some Book",
+                "Author:",
+                "Release date: June 1, 1998 [eBook #1342]",
+                "Language:   ",
+                "Credits: someone");
+
+        GutenbergBook.Metadata meta = GutenbergBook.parseHeader(header);
+
+        assertEquals("Some Book", meta.title());
+        assertNull(meta.author());     // used to be "Release date: June 1, 1998 [eBook #1342]"
+        assertNull(meta.language());   // used to be "credits: someone"
+        assertEquals(1998, meta.year());
+    }
+
+    @Test
+    void emptyFieldWithWindowsLineEndings() {
+        GutenbergBook.Metadata meta = GutenbergBook.parseHeader("Title:\r\nAuthor: Jane Austen\r\n");
+        assertNull(meta.title());
+        assertEquals("Jane Austen", meta.author());
+    }
+
+    @Test
+    void recordFileDiscardsOnlyTheUnterminatedTail() throws Exception {
+        Path file = Files.createTempFile("records", ".txt");
+        Files.writeString(file, "11\n84\n13");
+        assertEquals(List.of("11", "84"), RecordFile.readCompleteLines(file));
+        assertEquals("11\n84\n", Files.readString(file));
+
+        RecordFile.append(file, "1342");
+        assertEquals(List.of("11", "84", "1342"), RecordFile.readCompleteLines(file));
+
+        Files.writeString(file, "13");   // the very first append was cut
+        assertEquals(List.of(), RecordFile.readCompleteLines(file));
+        assertEquals(0, Files.size(file));
+        assertEquals(List.of(), RecordFile.readCompleteLines(file.resolveSibling("missing.txt")));
     }
 
     @Test

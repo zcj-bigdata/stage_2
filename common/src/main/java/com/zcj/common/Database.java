@@ -63,6 +63,10 @@ public final class Database {
                         positions TEXT    NOT NULL,
                         PRIMARY KEY (term, book_id)
                     ) WITHOUT ROWID""");
+            // Re-indexing a book starts with DELETE FROM postings WHERE book_id = ?. The primary
+            // key starts with term, so without this index that delete scans the whole table
+            // and every update gets slower as the datamart grows.
+            st.execute("CREATE INDEX IF NOT EXISTS idx_postings_book ON postings(book_id)");
             st.execute("CREATE INDEX IF NOT EXISTS idx_books_author ON books(author)");
             st.execute("CREATE INDEX IF NOT EXISTS idx_books_language ON books(language)");
             st.execute("CREATE INDEX IF NOT EXISTS idx_books_year ON books(year)");

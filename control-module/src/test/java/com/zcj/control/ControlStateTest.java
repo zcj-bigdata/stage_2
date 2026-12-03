@@ -69,8 +69,26 @@ class ControlStateTest {
         ControlState state = new ControlState(folder);
         state.markDownloaded(84);
 
-        assertEquals(List.of("11", "abc", "84"), Files.readAllLines(folder.resolve(ControlState.DOWNLOADED_FILE)));
+        assertEquals(List.of("11", "84"), Files.readAllLines(folder.resolve(ControlState.DOWNLOADED_FILE)));
         assertEquals(2, new ControlState(folder).snapshot().downloaded());
+    }
+
+    @Test
+    void unterminatedNumericRecordIsDiscardedBeforeReplay() throws Exception {
+        // "1342\n" cut by a crash after "13": the fragment is a valid id and must not be
+        // replayed as "book 13 downloaded" or "book 13 indexed".
+        Path folder = Files.createTempDirectory("control-state");
+        Files.writeString(folder.resolve(ControlState.DOWNLOADED_FILE), "11\n13");
+        Files.writeString(folder.resolve(ControlState.INDEXED_FILE), "11\n13");
+
+        ControlState state = new ControlState(folder);
+
+        assertFalse(state.isDownloaded(13));
+        assertFalse(state.isIndexed(13));
+        assertTrue(state.claimNew(13));
+        assertEquals(List.of("11"), Files.readAllLines(folder.resolve(ControlState.DOWNLOADED_FILE)));
+        assertEquals(List.of("11"), Files.readAllLines(folder.resolve(ControlState.INDEXED_FILE)));
+        assertEquals(new ControlState.Snapshot(1, 1, 0, 0), new ControlState(folder).snapshot());
     }
 
     @Test

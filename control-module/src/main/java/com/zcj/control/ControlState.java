@@ -1,15 +1,14 @@
 package com.zcj.control;
 
+import com.zcj.common.RecordFile;
+
 import java.io.IOException;
-import java.nio.ByteBuffer;
-import java.nio.channels.FileChannel;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -185,35 +184,16 @@ public class ControlState {
         }
     }
 
-    private static Set<String> readLines(Path file) throws IOException {
-        Set<String> lines = new LinkedHashSet<>();
-        if (Files.isRegularFile(file)) {
-            lines.addAll(Files.readAllLines(file, StandardCharsets.UTF_8));
-            terminateLastLine(file);
-        }
-        return lines;
-    }
-
     /**
-     * If a crash cut the last append ("13" instead of "1342\n"), ends that line so the
-     * next append does not glue a new id to it ("1384").
+     * Complete lines of a control file. An unterminated last record ("13" left by a crash
+     * in the middle of appending "1342\n") is removed from the file and never replayed,
+     * so the state can never get ahead of the services.
      */
-    static void terminateLastLine(Path file) throws IOException {
-        long size = Files.size(file);
-        if (size == 0) {
-            return;
-        }
-        try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
-            ByteBuffer last = ByteBuffer.allocate(1);
-            channel.read(last, size - 1);
-            if (last.get(0) != '\n') {
-                channel.write(ByteBuffer.wrap(new byte[]{'\n'}), size);
-                channel.force(true);
-            }
-        }
+    private static List<String> readLines(Path file) throws IOException {
+        return RecordFile.readCompleteLines(file);
     }
 
-    /** Null for empty lines or a line cut by a crash in the middle of an append. */
+    /** Null for empty or malformed lines. */
     private static Integer parseId(String value) {
         try {
             int id = Integer.parseInt(value.trim());
@@ -224,13 +204,6 @@ public class ControlState {
     }
 
     private static void appendLine(Path file, String line) throws IOException {
-        try (FileChannel channel = FileChannel.open(file, StandardOpenOption.CREATE,
-                StandardOpenOption.WRITE, StandardOpenOption.APPEND)) {
-            ByteBuffer buffer = ByteBuffer.wrap((line + "\n").getBytes(StandardCharsets.UTF_8));
-            while (buffer.hasRemaining()) {
-                channel.write(buffer);
-            }
-            channel.force(true);
-        }
+        RecordFile.append(file, line);
     }
 }

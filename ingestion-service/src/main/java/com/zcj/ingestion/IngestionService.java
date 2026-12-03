@@ -2,6 +2,7 @@ package com.zcj.ingestion;
 
 import com.zcj.common.Datalake;
 import com.zcj.common.GutenbergBook;
+import com.zcj.common.RecordFile;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -180,22 +181,20 @@ public class IngestionService {
 
         // Books in the record whose files are still there
         Set<Integer> recorded = new TreeSet<>();
-        if (Files.isRegularFile(registry)) {
-            for (String line : Files.readAllLines(registry, StandardCharsets.UTF_8)) {
-                String value = line.trim();
-                if (value.isEmpty()) {
-                    continue;
-                }
-                try {
-                    int bookId = Integer.parseInt(value);
-                    if (isComplete(bookId)) {
-                        recorded.add(bookId);
-                    }
-                } catch (NumberFormatException ignored) {
-                    // A line cut by a crash in the middle of an append
-                }
+        // An unterminated last record ("13" cut from "1342\n") is truncated, never replayed
+        for (String line : RecordFile.readCompleteLines(registry)) {
+            String value = line.trim();
+            if (value.isEmpty()) {
+                continue;
             }
-            terminateLastLine(registry);
+            try {
+                int bookId = Integer.parseInt(value);
+                if (isComplete(bookId)) {
+                    recorded.add(bookId);
+                }
+            } catch (NumberFormatException ignored) {
+                // Malformed line: ignored
+            }
         }
         available.addAll(recorded);
 
@@ -257,34 +256,8 @@ public class IngestionService {
         }
     }
 
-    /**
-     * If a crash cut the last append ("13" instead of "1342\n"), ends that line so the
-     * next append does not glue a new id to it ("1384").
-     */
-    static void terminateLastLine(Path file) throws IOException {
-        long size = Files.size(file);
-        if (size == 0) {
-            return;
-        }
-        try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
-            ByteBuffer last = ByteBuffer.allocate(1);
-            channel.read(last, size - 1);
-            if (last.get(0) != '\n') {
-                channel.write(ByteBuffer.wrap(new byte[]{'\n'}), size);
-                channel.force(true);
-            }
-        }
-    }
-
     /** Appends one line and forces it to disk before returning. */
     static void appendLine(Path file, String line) throws IOException {
-        try (FileChannel channel = FileChannel.open(file, StandardOpenOption.CREATE,
-                StandardOpenOption.WRITE, StandardOpenOption.APPEND)) {
-            ByteBuffer buffer = ByteBuffer.wrap((line + "\n").getBytes(StandardCharsets.UTF_8));
-            while (buffer.hasRemaining()) {
-                channel.write(buffer);
-            }
-            channel.force(true);
-        }
+        RecordFile.append(file, line);
     }
 }
